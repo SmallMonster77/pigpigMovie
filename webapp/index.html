@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Video Player</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/dplayer@1.27.1/dist/DPlayer.min.css">
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dplayer@1.27.1/dist/DPlayer.min.js"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
         * {
@@ -25,16 +27,9 @@
             overflow: hidden;
         }
 
-        .player-container {
+        #dplayer {
             width: 100%;
-            max-width: 100vw;
-            position: relative;
-        }
-
-        video {
-            width: 100%;
-            max-height: 100vh;
-            background: #000;
+            height: 100vh;
         }
 
         .error-msg {
@@ -43,55 +38,21 @@
             padding: 20px;
             font-size: 16px;
         }
-
-        .loading {
-            text-align: center;
-            padding: 40px;
-            font-size: 18px;
-            color: #aaa;
-        }
-
-        .info {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            background: rgba(0, 0, 0, 0.8);
-            padding: 8px 16px;
-            font-size: 12px;
-            color: #888;
-            text-align: center;
-            z-index: 10;
-        }
     </style>
 </head>
 <body>
-    <div class="player-container">
-        <div id="loading" class="loading">Loading video...</div>
-        <div id="error" class="error-msg" style="display:none;"></div>
-        <video id="video" controls playsinline autoplay></video>
-    </div>
-    <div class="info" id="info"></div>
+    <div id="dplayer"></div>
+    <div id="error" class="error-msg" style="display:none;"></div>
 
     <script>
         const tg = window.Telegram.WebApp;
         tg.ready();
         tg.expand();
 
-        // Apply Telegram theme
         document.body.style.backgroundColor = tg.themeParams.bg_color || '#000';
 
-        const video = document.getElementById('video');
-        const loading = document.getElementById('loading');
-        const errorDiv = document.getElementById('error');
-        const infoDiv = document.getElementById('info');
-
-        // Get m3u8 URL from query params
-        // Telegram passes startapp parameter via tg.initDataUnsafe.start_param
-        // But for WebApp opened via web_app button, we use URL hash or search params
         let m3u8Url = '';
 
-        // Try multiple sources for the URL
         const urlParams = new URLSearchParams(window.location.search);
         const hashParams = new URLSearchParams(window.location.hash.substring(1));
 
@@ -100,7 +61,6 @@
         } else if (hashParams.get('url')) {
             m3u8Url = decodeURIComponent(hashParams.get('url'));
         } else if (tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
-            // start_param is base64 encoded
             try {
                 m3u8Url = atob(tg.initDataUnsafe.start_param);
             } catch (e) {
@@ -108,67 +68,54 @@
             }
         }
 
-        function showError(msg) {
-            loading.style.display = 'none';
+        const errorDiv = document.getElementById('error');
+
+        if (!m3u8Url) {
             errorDiv.style.display = 'block';
-            errorDiv.textContent = msg;
-        }
+            errorDiv.textContent = 'No m3u8 URL provided.';
+        } else {
+            const dp = new DPlayer({
+                container: document.getElementById('dplayer'),
+                autoplay: true,
+                video: {
+                    url: m3u8Url,
+                    type: 'hls',
+                },
+            });
 
-        function playVideo(url) {
-            infoDiv.textContent = url;
+            // Add Picture-in-Picture button
+            if (document.pictureInPictureEnabled) {
+                const pipBtn = document.createElement('button');
+                pipBtn.className = 'dplayer-icon dplayer-pip-icon';
+                pipBtn.title = 'Picture-in-Picture';
+                pipBtn.innerHTML = '<span class="dplayer-icon-content" style="font-size:15px;line-height:38px;">PiP</span>';
+                pipBtn.style.cssText = 'cursor:pointer;background:none;border:none;color:#fff;padding:0 8px;';
 
-            if (!url) {
-                showError('No m3u8 URL provided.');
-                return;
-            }
+                const controls = document.querySelector('.dplayer-icons-right');
+                if (controls) {
+                    controls.insertBefore(pipBtn, controls.firstChild);
+                }
 
-            if (Hls.isSupported()) {
-                const hls = new Hls({
-                    maxBufferLength: 30,
-                    maxMaxBufferLength: 60,
-                });
-
-                hls.loadSource(url);
-                hls.attachMedia(video);
-
-                hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                    loading.style.display = 'none';
-                    video.play().catch(() => {});
-                });
-
-                hls.on(Hls.Events.ERROR, (event, data) => {
-                    if (data.fatal) {
-                        switch (data.type) {
-                            case Hls.ErrorTypes.NETWORK_ERROR:
-                                showError('Network error: unable to load video. Check the URL.');
-                                hls.startLoad();
-                                break;
-                            case Hls.ErrorTypes.MEDIA_ERROR:
-                                hls.recoverMediaError();
-                                break;
-                            default:
-                                showError('Fatal error: ' + data.details);
-                                hls.destroy();
-                                break;
+                pipBtn.addEventListener('click', async () => {
+                    try {
+                        if (document.pictureInPictureElement) {
+                            await document.exitPictureInPicture();
+                        } else {
+                            await dp.video.requestPictureInPicture();
                         }
+                    } catch (e) {
+                        console.error('PiP failed:', e);
                     }
                 });
-            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                // Native HLS support (Safari / iOS)
-                video.src = url;
-                video.addEventListener('loadedmetadata', () => {
-                    loading.style.display = 'none';
-                    video.play().catch(() => {});
+
+                dp.video.addEventListener('enterpictureinpicture', () => {
+                    pipBtn.innerHTML = '<span class="dplayer-icon-content" style="font-size:15px;line-height:38px;color:#b7daff;">PiP</span>';
                 });
-                video.addEventListener('error', () => {
-                    showError('Failed to load video.');
+                dp.video.addEventListener('leavepictureinpicture', () => {
+                    pipBtn.innerHTML = '<span class="dplayer-icon-content" style="font-size:15px;line-height:38px;">PiP</span>';
                 });
-            } else {
-                showError('Your browser does not support HLS playback.');
             }
         }
-
-        playVideo(m3u8Url);
     </script>
 </body>
 </html>
